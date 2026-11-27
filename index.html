@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drop-off Recovery Planner: a concept for RevRag</title>
+<style>
+  :root{--ink:#18202e;--muted:#5e677a;--line:#e3e6ed;--bg:#f6f7fa;--accent:#3a5bff;--ok:#2a9d5c;--warn:#e09b10;--bad:#d64545}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+  header{background:#fff;border-bottom:1px solid var(--line);padding:18px 24px}
+  .tag{display:inline-block;font-size:12px;background:#fff4d6;color:#7a5600;border:1px solid #f0d58a;border-radius:999px;padding:2px 10px;margin-bottom:6px}
+  h1{margin:0 0 4px;font-size:22px}
+  .note{color:var(--muted);font-size:14px;max-width:860px;line-height:1.5;margin:6px 0 0}
+  main{max-width:1180px;margin:0 auto;padding:20px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:16px}
+  .card h2{font-size:15px;margin:0 0 10px}
+  .funnel{display:flex;gap:6px;align-items:flex-end;height:150px;margin-top:6px}
+  .step{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;font-size:12px;color:var(--muted);cursor:pointer}
+  .step .b{width:100%;background:var(--accent);border-radius:6px 6px 0 0;opacity:.85}
+  .step.sel .b{background:#1b2fbf;opacity:1}
+  .step .n{font-weight:700;color:var(--ink);font-size:13px}
+  .controls{display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:13px;margin-bottom:10px}
+  .controls label{color:var(--muted)}
+  input[type=time]{padding:4px;border:1px solid var(--line);border-radius:6px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{color:var(--muted);font-size:12px}
+  .pill{border-radius:999px;font-size:11px;padding:2px 8px;color:#fff;white-space:nowrap}
+  .open{color:var(--accent);cursor:pointer;text-decoration:underline}
+  .script{background:#f5f7ff;border:1px solid #dbe2ff;border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.5;margin-top:8px}
+  .why{font-size:12px;color:var(--muted);line-height:1.5}
+  .scroll{overflow-x:auto}
+  footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 24px 24px}
+</style>
+</head>
+<body>
+<header>
+  <div class="tag">Unofficial concept by Khushboo Malik · sample users</div>
+  <h1>Drop-off Recovery Planner</h1>
+  <p class="note">I was reading RevRag's posts on in-app agents for lending journeys, and tried a quick prototype of the step after a user drops: for each person who left the loan flow, decide whether the agent should call, WhatsApp or wait, in which language, at what time, and what it should open with, while staying inside calling hours, attempt caps and consent. Sample users only, but it shows how the planner could work.</p>
+</header>
+<main>
+  <div class="card">
+    <h2>Personal loan journey, last 24h <span class="why">(click a step to filter)</span></h2>
+    <div class="funnel" id="funnel"></div>
+  </div>
+  <div class="card">
+    <div class="controls">
+      <span><label>Plan run time </label><input type="time" id="now" value="20:40"></span>
+      <span><label>Calling window </label><b>09:00–21:00</b> <span class="why">(no calls outside it)</span></span>
+      <span><label>Max attempts / 24h </label><b>2</b></span>
+      <span id="sum" class="why"></span>
+    </div>
+    <div class="scroll">
+    <table>
+      <thead><tr><th>User</th><th>Dropped at</th><th>Signal</th><th>Lang</th><th>Action</th><th>When</th><th>Why</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    </div>
+    <div id="detail"></div>
+    <p class="why"><b>How it works:</b> each drop-off step has a likely reason (e.g. bank statement upload fails on large PDFs; eKYC drops when OTP doesn't arrive). Rules pick the channel: no voice consent → WhatsApp only; already 2 attempts today → wait; outside 09:00–21:00 → schedule for the user's usual active hour the next day; high intent (amount entered, &gt;3 min in flow) → call first. The opening line is written for that step and in the user's last-used language. Each plan row has an idempotency key (user + step + day) so a retried job never calls the same person twice.</p>
+  </div>
+</main>
+<footer>Not affiliated with RevRag. Users, steps and rules are invented for the demo. Built by Khushboo Malik · github.com/Khushboo-Malik</footer>
+<script>
+const STEPS=[
+ {k:"start",n:"Started",c:1240},{k:"pan",n:"PAN + basic details",c:930},{k:"ekyc",n:"Aadhaar eKYC",c:610},
+ {k:"bank",n:"Bank statement",c:380},{k:"offer",n:"Offer shown",c:260},{k:"esign",n:"eSign + mandate",c:170}
+];
+const REASON={
+ pan:{why:"Usually stuck on PAN-name mismatch or unsure about income field.",open:{en:"Hi {name}, I saw you'd started your loan application. Quick one: was the PAN name check giving trouble? I can help you fix it in a minute.",hi:"Namaste {name}, aapne loan application shuru kiya tha. Kya PAN naam match mein dikkat aa rahi thi? Main ek minute mein madad kar sakti hoon.",ta:"Vanakkam {name}, unga loan application-la PAN name match-la problem irundhuchaa? Naan udhavi panren."}},
+ ekyc:{why:"Aadhaar OTP often doesn't arrive, or the number isn't linked.",open:{en:"Hi {name}, looks like the Aadhaar OTP step didn't go through. Want me to resend it, or try the offline KYC option instead?",hi:"Namaste {name}, lagta hai Aadhaar OTP nahi aaya. Main dobara bhejun, ya offline KYC try karein?",ta:"Vanakkam {name}, Aadhaar OTP varalaiyaa? Thirumba anuppattuma, illa offline KYC try pannalaamaa?"}},
+ bank:{why:"Statement PDF too large or password-protected; account aggregator consent feels risky.",open:{en:"Hi {name}, you were one step from your offer. If the statement upload was the issue, I can walk you through the account aggregator option. It takes about a minute and needs no PDF.",hi:"Namaste {name}, aap offer se bas ek step door the. Statement upload mein dikkat thi toh account aggregator se ek minute mein ho jayega, PDF ki zaroorat nahi.",ta:"Vanakkam {name}, offer-ku oru step thaan baaki. Statement upload kashtamaa irundhaa, account aggregator moolama oru nimishathula mudichidalaam."}},
+ offer:{why:"Saw the offer, didn't accept. Usually EMI or tenure concern.",open:{en:"Hi {name}, your offer is still valid till tomorrow. Would a longer tenure with a lower EMI work better for you? I can show you both.",hi:"Namaste {name}, aapka offer kal tak valid hai. Kya lambi tenure aur kam EMI behtar rahegi? Main dono dikha sakti hoon.",ta:"Vanakkam {name}, unga offer naalai varai valid. Konjam neenda tenure, kammi EMI paakalaamaa?"}},
+ esign:{why:"Mandate setup failed (bank not supported / debit card needed).",open:{en:"Hi {name}, everything's approved, only the auto-debit setup is pending. If your bank wasn't listed, we can switch to UPI AutoPay. Shall I send the link?",hi:"Namaste {name}, sab approve ho gaya hai, sirf auto-debit setup baaki hai. Bank list mein nahi tha toh UPI AutoPay kar sakte hain. Link bhejun?",ta:"Vanakkam {name}, ellaam approve aayiduchu, auto-debit setup mattum baaki. UPI AutoPay-ku maathalaamaa?"}}
+};
+const USERS=[
+ {u:"Priya S.",step:"bank",lang:"en",voice:true,att:0,mins:9,amt:300000,active:"19:00"},
+ {u:"Ravi K.",step:"ekyc",lang:"hi",voice:true,att:1,mins:4,amt:150000,active:"21:30"},
+ {u:"Meena R.",step:"bank",lang:"ta",voice:false,att:0,mins:7,amt:200000,active:"11:00"},
+ {u:"Arjun P.",step:"offer",lang:"en",voice:true,att:2,mins:12,amt:500000,active:"13:00"},
+ {u:"Suresh M.",step:"pan",lang:"hi",voice:true,att:0,mins:2,amt:0,active:"10:00"},
+ {u:"Fatima Z.",step:"esign",lang:"en",voice:true,att:0,mins:15,amt:400000,active:"20:00"},
+ {u:"Karthik V.",step:"ekyc",lang:"ta",voice:true,att:0,mins:5,amt:100000,active:"08:30"},
+ {u:"Neha G.",step:"offer",lang:"hi",voice:false,att:1,mins:10,amt:250000,active:"18:00"},
+ {u:"Imran A.",step:"bank",lang:"hi",voice:true,att:0,mins:8,amt:350000,active:"22:00"},
+ {u:"Divya N.",step:"pan",lang:"en",voice:true,att:0,mins:1,amt:0,active:"16:00"},
+];
+const LANG={en:"English",hi:"Hindi",ta:"Tamil"};
+const $=id=>document.getElementById(id);
+let filter=null;
+const toMin=t=>{const[h,m]=t.split(":").map(Number);return h*60+m};
+const fmt=m=>String(Math.floor(m/60)%24).padStart(2,"0")+":"+String(m%60).padStart(2,"0");
+function plan(x,now){
+  const intent=x.amt>0&&x.mins>3, inWin=now>=540&&now<1260;
+  if(x.att>=2) return {a:"Wait",c:"var(--muted)",when:"tomorrow "+(toMin(x.active)>=540&&toMin(x.active)<1260?x.active:"10:00"),why:"Already 2 attempts today"};
+  if(!x.voice) return {a:"WhatsApp",c:"var(--ok)",when:inWin?"now":"tomorrow 09:00",why:"No voice consent, so text only"};
+  if(!inWin){const t=toMin(x.active);const ok=t>=540&&t<1260;return {a:"Call",c:"var(--accent)",when:"tomorrow "+(ok?x.active:"10:00"),why:"Outside calling hours; "+(ok?"scheduled at their usual active time":"their active time is outside window, so 10:00")}}
+  if(intent) return {a:"Call",c:"var(--accent)",when:"now",why:"High intent (amount entered, "+x.mins+" min in flow)"};
+  return {a:"WhatsApp",c:"var(--ok)",when:"now",why:"Low intent; a nudge is enough first"};
+}
+function render(){
+  const now=toMin($("now").value), max=STEPS[0].c;
+  $("funnel").innerHTML=STEPS.map((s,i)=>{const drop=i<STEPS.length-1?s.c-STEPS[i+1].c:0;return `<div class="step ${filter===s.k?'sel':''}" data-k="${s.k}"><div class="n">${s.c}</div><div class="b" style="height:${100*s.c/max}px"></div><div>${s.n}</div><div style="color:var(--bad)">${drop?"−"+drop:""}</div></div>`}).join("");
+  document.querySelectorAll(".step").forEach(el=>el.onclick=()=>{filter=filter===el.dataset.k?null:el.dataset.k;render()});
+  const list=USERS.filter(x=>!filter||x.step===filter);
+  const counts={Call:0,WhatsApp:0,Wait:0};
+  $("rows").innerHTML=list.map((x,i)=>{const p=plan(x,now);counts[p.a]++;const st=STEPS.find(s=>s.k===x.step).n;
+    return `<tr><td><b>${x.u}</b></td><td>${st}</td><td class="why">${x.mins} min in flow${x.amt?", ₹"+x.amt.toLocaleString("en-IN"):""}${x.voice?"":", no voice consent"}${x.att?", "+x.att+" attempt(s) today":""}</td><td>${LANG[x.lang]}</td><td><span class="pill" style="background:${p.c}">${p.a}</span></td><td>${p.when}</td><td class="why">${p.why}</td><td><span class="open" data-i="${USERS.indexOf(x)}">opening line</span></td></tr>`}).join("");
+  $("sum").textContent=`${list.length} users · ${counts.Call} calls · ${counts.WhatsApp} WhatsApp · ${counts.Wait} waiting`;
+  document.querySelectorAll(".open").forEach(el=>el.onclick=()=>{const x=USERS[+el.dataset.i];const r=REASON[x.step]||REASON.pan;const key=`${x.u.replace(/\W/g,"").toLowerCase()}:${x.step}:2026-11-27`;
+    $("detail").innerHTML=`<div class="script"><b>${x.u}</b> · ${LANG[x.lang]} · likely reason: ${r.why}<br><br>“${r.open[x.lang].replace("{name}",x.u.split(" ")[0])}”<br><br><span class="why">idempotency key: ${key}</span></div>`});
+}
+$("now").oninput=()=>{$("detail").innerHTML="";render()};
+render();
+</script>
+</body>
+</html>
